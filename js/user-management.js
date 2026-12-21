@@ -6,6 +6,7 @@
 
 let umUsers = [];
 let umPermissionHeaders = [];
+let umSaveInFlight = false;
 
 function umGetCurrentUser(){
     if(typeof getCurrentUser === "function"){
@@ -26,42 +27,26 @@ function umHasAdminAccess(){
     return !!user && String(user.role || "").trim().toLowerCase() === "admin";
 }
 
-async function openUserManagement(){
-    if(typeof requirePermission === "function" && !requirePermission("user_management")){
-        return;
-    }
-    const container = document.getElementById("userManagementContainer");
-    const module = document.getElementById("userManagementModule");
-    const home = document.getElementById("homeContainer");
-    const ot = document.getElementById("otModule");
-
-    if(container) container.style.display = "block";
-    if(module) module.style.display = "block";
-    if(home) home.style.display = "none";
-    if(ot) ot.style.display = "none";
-
-    const toggle = document.getElementById("saSidebarToggle");
-    if(toggle) toggle.checked = false;
-
-    await umLoadUsers();
-}
+/* openUserManagement() lives in router.js. */
 
 async function umLoadUsers(){
     const body = document.getElementById("umUserTableBody");
     if(!body) return;
 
-    body.innerHTML = '<tr><td colspan="7" class="um-empty">Loading users...</td></tr>';
+    body.innerHTML = '<tr><td colspan="8" class="um-empty">Loading users...</td></tr>';
 
     const user = umGetCurrentUser() || {};
     const result = await callAPI("getUserManagementData", { username: user.username || "" });
+    umUpdateStats();
 
     if(!result || !result.status){
-        body.innerHTML = `<tr><td colspan="7" class="um-empty">${umEsc(result?.message || "Unable to load users.")}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="8" class="um-empty">${umEsc(result?.message || "Unable to load users.")}</td></tr>`;
         return;
     }
 
     umUsers = Array.isArray(result.users) ? result.users : [];
     umPermissionHeaders = Array.isArray(result.permissionHeaders) ? result.permissionHeaders : [];
+    umUpdateStats();
     umRenderUsers();
 }
 
@@ -72,23 +57,24 @@ function umRenderUsers(){
 
     const query = (document.getElementById("umSearch")?.value || "").trim().toLowerCase();
     const rows = umUsers.filter(u =>
-        [u.employeeId,u.fullName,u.username,u.role,u.status]
+        [u.employeeId,u.fullName,u.username,u.role,u.status,u.contactNumber]
             .some(v => String(v || "").toLowerCase().includes(query))
     );
 
     if(count) count.textContent = `${rows.length} User${rows.length === 1 ? "" : "s"}`;
 
     if(!rows.length){
-        body.innerHTML = '<tr><td colspan="7" class="um-empty">No users found.</td></tr>';
+        body.innerHTML = '<tr><td colspan="8" class="um-empty">No users found.</td></tr>';
         return;
     }
 
     body.innerHTML = rows.map(u => `
         <tr>
             <td>${umEsc(u.employeeId)}</td>
-            <td><strong>${umEsc(u.fullName)}</strong><br><span class="um-email">${umEsc(u.email)}</span></td>
+            <td><div class="um-person"><span class="um-avatar">${umEsc(umInitials(u.fullName))}</span><div><strong>${umEsc(u.fullName)}</strong><span class="um-email">${umEsc(u.email || "—")}</span></div></div></td>
+            <td>${u.contactNumber ? `<a class="um-phone" href="tel:${umAttr(String(u.contactNumber).replace(/[^\d+]/g,""))}">${umEsc(u.contactNumber)}</a>` : "—"}</td>
             <td>${umEsc(u.username)}</td>
-            <td class="um-role">${umEsc(u.role)}</td>
+            <td><span class="um-role-badge ${String(u.role).toLowerCase() === "admin" ? "is-admin" : ""}">${umEsc(String(u.role).toLowerCase() === "admin" ? "Admin" : u.role)}</span></td>
             <td><span class="um-status ${String(u.status).toLowerCase() === "active" ? "um-active" : "um-disabled"}">${umEsc(u.status)}</span></td>
             <td>${umEsc(u.lastLogin || "-")}</td>
             <td class="um-action-col"><button class="um-edit" type="button" data-edit-user="${umAttr(u.username)}"><i class="fa-solid fa-pen"></i> Edit</button></td>
@@ -97,6 +83,21 @@ function umRenderUsers(){
     body.querySelectorAll("[data-edit-user]").forEach(btn => {
         btn.addEventListener("click", () => umEditUser(btn.getAttribute("data-edit-user")));
     });
+}
+
+function umUpdateStats(){
+    const total = umUsers.length;
+    const active = umUsers.filter(u => String(u.status || "").toLowerCase() === "active").length;
+    const admins = umUsers.filter(u => String(u.role || "").toLowerCase() === "admin").length;
+    const set = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
+    set("umStatTotal", total);
+    set("umStatActive", active);
+    set("umStatDisabled", total - active);
+    set("umStatAdmins", admins);
+}
+
+function umInitials(name){
+    return String(name || "?").split(/\s+/).filter(Boolean).slice(0,2).map(p => p[0].toUpperCase()).join("") || "?";
 }
 
 function umOpenModal(user=null){
@@ -108,6 +109,7 @@ function umOpenModal(user=null){
     document.getElementById("umEmployeeId").value = user?.employeeId || "";
     document.getElementById("umFullName").value = user?.fullName || "";
     document.getElementById("umEmail").value = user?.email || "";
+    document.getElementById("umContact").value = user?.contactNumber || "";
     document.getElementById("umUsername").value = user?.username || "";
     document.getElementById("umPassword").value = "";
     document.getElementById("umRole").value = user?.role || "User";
@@ -168,6 +170,7 @@ async function umSaveUser(e){
         employeeId: document.getElementById("umEmployeeId").value.trim(),
         fullName: document.getElementById("umFullName").value.trim(),
         email: document.getElementById("umEmail").value.trim(),
+        contactNumber: document.getElementById("umContact").value.trim(),
         username: document.getElementById("umUsername").value.trim(),
         password: document.getElementById("umPassword").value,
         role: document.getElementById("umRole").value,
@@ -184,10 +187,30 @@ async function umSaveUser(e){
         return false;
     }
 
+    if(data.contactNumber && !/^\+?[\d\s-]{9,15}$/.test(data.contactNumber)){
+        showError("Contact Number must be 9 to 15 digits, e.g. 012-345 6789.");
+        return false;
+    }
+
     if(data.mode === "add" && data.password.length < 6){
         showError("Password must be at least 6 characters.");
         return false;
     }
+
+    if(data.mode === "add"){
+        const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+        if(umUsers.some(u => same(u.username, data.username))){
+            showError(`Username "${data.username}" already exists.`);
+            return false;
+        }
+        if(umUsers.some(u => same(u.employeeId, data.employeeId))){
+            showError(`Employee ID ${data.employeeId} already has a user account.`);
+            return false;
+        }
+    }
+
+    if(umSaveInFlight) return false;
+    umSaveInFlight = true;
 
     const btn = document.getElementById("umSaveUser");
     if(btn){
@@ -201,6 +224,8 @@ async function umSaveUser(e){
         result = await callAPI("saveUser", { adminUsername: user.username || "", user: data });
     }catch(err){
         result = {status:false, message: err?.message || "Unable to connect to server."};
+    }finally{
+        umSaveInFlight = false;
     }
 
     if(btn){
@@ -213,54 +238,22 @@ async function umSaveUser(e){
         return false;
     }
 
+    /* The form stays open: switch it to edit mode so saving again updates
+       this user instead of adding the same user a second time. */
+    if(data.mode === "add"){
+        document.getElementById("umMode").value = "edit";
+        document.getElementById("umModalTitle").textContent = "Edit User";
+        document.getElementById("umUsername").readOnly = true;
+        document.getElementById("umEmployeeId").readOnly = true;
+        document.getElementById("umPassword").value = "";
+        const hint = document.getElementById("umPasswordHint");
+        if(hint) hint.textContent = "Leave blank to keep the existing password.";
+    }
+
     // IMPORTANT: Do not auto-close the edit form. User can close with X/Cancel.
     await umLoadUsers();
 
-    if(typeof showSuccess === "function"){
-
-        showSuccess(
-            result.message ||
-            "User saved successfully."
-        );
-
-    }else{
-
-        if(typeof Swal !== "undefined"){
-
-            Swal.fire({
-                icon: "success",
-                title: "SUCCESS",
-                text:
-                    result.message ||
-                    "User saved successfully.",
-                confirmButtonText: "OK",
-                confirmButtonColor: "#198754",
-                allowOutsideClick: false,
-                didOpen: function(){
-
-                    const container =
-                        document.querySelector(
-                            ".swal2-container"
-                        );
-
-                    if(container){
-                        container.style.zIndex =
-                            "20000";
-                    }
-
-                }
-            });
-
-        }else{
-
-            alert(
-                result.message ||
-                "User saved successfully."
-            );
-
-        }
-
-    }
+    showSuccess(result.message || "User saved successfully.");
 
     return true;
 }

@@ -13,91 +13,349 @@ let dsRows = [];
 let dsSubmissionMasterStores = [];
 let dsEditId = "";
 let dsSelectedDate = "";
+let dsSaveInFlight = false;
 
 
 /* ==========================================
    DAILY SALES API
 ========================================== */
 
-async function callDailySalesAPI(action, data = {}) {
+/*
+ * Performance + reliability layer (v2.0)
+ * --------------------------------------
+ * Home, Management and Daily Sales each request the Daily Sales list for
+ * many dates (MTD + this week + last week). Before v2.0 a single login sent
+ * ~70 parallel requests to Apps Script, many for the same date, which is
+ * slow and can hit Apps Script's simultaneous-execution limit (timeouts).
+ *
+ *  - Read actions ("get…") are cached for DS_CACHE_TTL_MS and identical
+ *    in-flight requests are shared.
+ *  - At most DS_MAX_CONCURRENT requests run at the same time.
+ *  - Any write action (e.g. saveDailySales) clears the cache.
+ *
+ * Duplicate protection (v2.2)
+ * ---------------------------
+ *  - Writes get a longer timeout. Apps Script often finishes the save
+ *    AFTER a short client timeout, and the user then pressed Save again,
+ *    creating the same record twice.
+ *  - getDailySalesList responses are de-duplicated per Store No + Business
+ *    Date (the last row wins), so existing duplicates in the sheet no
+ *    longer double-count totals. The number hidden is returned as
+ *    response.duplicateCount.
+ */
+const DS_CACHE_TTL_MS = 2 * 60 * 1000;
+const DS_MAX_CONCURRENT = 8;
+
+/*
+ * Saved copy on this device (v2.3)
+ * --------------------------------
+ * Read results are also kept in localStorage per user. When the app opens
+ * again (refresh, next login) the saved copy is shown at once and a fresh
+ * copy is fetched in the background; if it differs, a
+ * "storeapps:ds-updated" event lets the visible page re-render.
+ * The saved copy is removed on logout and after any save.
+ */
+const DS_STORE_PREFIX = "storeAppsDsCache:";
+const DS_STORE_MAX_ENTRIES = 90;
+const DS_STORE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const dsRevalidated = new Set();
+let dsUpdatedTimer = null;
+const DS_TIMEOUT_MS = 25000;
+const DS_WRITE_TIMEOUT_MS = 90000;
+
+const dsApiCache = new Map();
+let dsApiActive = 0;
+const dsApiQueue = [];
+
+function dsClearApiCache() {
+    dsApiCache.clear();
+    dsRevalidated.clear();
+    dsStoreClearAll(true);
+}
+
+function dsStoreUser() {
+    try {
+        const u = JSON.parse(sessionStorage.getItem("currentUser") || "null");
+        return u && u.username ? String(u.username).toLowerCase() : "";
+    } catch (_) {
+        return "";
+    }
+}
+
+function dsStoreRead() {
+    const user = dsStoreUser();
+    if (!user) return null;
+    try {
+        return JSON.parse(localStorage.getItem(DS_STORE_PREFIX + user) || "{}");
+    } catch (_) {
+        return {};
+    }
+}
+
+function dsStoreGet(key) {
+    const all = dsStoreRead();
+    const hit = all && all[key];
+    if (!hit || Date.now() - hit.t > DS_STORE_MAX_AGE_MS) return null;
+    return hit;
+}
+
+function dsStorePut(key, result) {
+    const user = dsStoreUser();
+    if (!user) return;
+    try {
+        const all = dsStoreRead() || {};
+        all[key] = { t: Date.now(), r: result };
+        const keys = Object.keys(all);
+        if (keys.length > DS_STORE_MAX_ENTRIES) {
+            keys.sort((a, b) => all[a].t - all[b].t)
+                .slice(0, keys.length - DS_STORE_MAX_ENTRIES)
+                .forEach(k => delete all[k]);
+        }
+        localStorage.setItem(DS_STORE_PREFIX + user, JSON.stringify(all));
+    } catch (_) {
+        /* Storage full or blocked: the app still works without it. */
+    }
+}
+
+/* keepStores: after a save the store list is still valid. */
+function dsStoreClearAll(keepStores) {
+    try {
+        Object.keys(localStorage)
+            .filter(k => k.indexOf(DS_STORE_PREFIX) === 0)
+            .forEach(k => {
+                if (!keepStores) { localStorage.removeItem(k); return; }
+                const all = JSON.parse(localStorage.getItem(k) || "{}");
+                Object.keys(all).forEach(key => { if (key.indexOf("getDailySalesStores|") !== 0) delete all[key]; });
+                localStorage.setItem(k, JSON.stringify(all));
+            });
+    } catch (_) { /* ignore */ }
+}
+
+function dsAnnounceUpdate() {
+    clearTimeout(dsUpdatedTimer);
+    dsUpdatedTimer = setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("storeapps:ds-updated"));
+    }, 400);
+}
+
+function dsKeyDate(value) {
+    const text = String(value || "").trim();
+    const dmy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : text;
+}
+
+function dsStoreKey(value) {
+    return String(value ?? "").trim().toUpperCase();
+}
+
+/* One record per Store No + Business Date; the last occurrence wins. */
+function dsDedupeRows(rows) {
+    const byKey = new Map();
+    (rows || []).forEach(function (row) {
+        const key = dsStoreKey(row && row.storeNo) + "|" + dsKeyDate(row && row.businessDate);
+        byKey.delete(key);
+        byKey.set(key, row);
+    });
+    return [...byKey.values()];
+}
+
+/* Fresh (uncached) lookup of the saved record for a store on a date. */
+async function dsFindExisting(storeNo, businessDate) {
+    const businessDateISO = dsKeyDate(businessDate);
+    const user = dsGetCurrentUser() || {};
+    const response = await callDailySalesAPI(
+        "getDailySalesList",
+        { username: user.username || "", role: user.role || "", date: businessDateISO },
+        { fresh: true }
+    );
+    if (!response || !response.status || !Array.isArray(response.rows)) {
+        return { ok: false, message: response && response.message };
+    }
+    const row = response.rows.find(function (item) {
+        return dsStoreKey(item.storeNo) === dsStoreKey(storeNo) &&
+            dsKeyDate(item.businessDate) === dsKeyDate(businessDateISO);
+    });
+    return { ok: true, row: row || null };
+}
+
+function dsRunLimited(task, priority) {
+    return new Promise((resolve, reject) => {
+        const run = () => {
+            dsApiActive++;
+            task().then(resolve, reject).finally(() => {
+                dsApiActive--;
+                const next = dsApiQueue.shift();
+                if (next) next();
+            });
+        };
+        if (dsApiActive < DS_MAX_CONCURRENT) {
+            run();
+        } else if (priority) {
+            dsApiQueue.unshift(run);
+        } else {
+            dsApiQueue.push(run);
+        }
+    });
+}
+
+async function dsFetchDailySales(url, action, data, timeoutMs) {
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs || DS_TIMEOUT_MS);
+
+    try {
+
+        /*
+         * Do NOT set Content-Type: application/json — that would trigger a
+         * CORS preflight which Apps Script Web Apps do not answer. A plain
+         * string body keeps this a "simple" request; Apps Script reads it
+         * from e.postData.contents.
+         */
+        const response = await fetch(url, {
+            method: "POST",
+            body: JSON.stringify({ action: action, data: data }),
+            redirect: "follow",
+            signal: controller.signal
+        });
+
+        if (!response.ok) {
+            throw new Error("Server error (HTTP " + response.status + ")");
+        }
+
+        const text = await response.text();
+
+        let parsed;
+
+        try {
+            parsed = JSON.parse(text);
+        } catch (_) {
+            throw new Error("The Daily Sales server returned an unexpected response.");
+        }
+
+        if (action === "getDailySalesList" && parsed && Array.isArray(parsed.rows)) {
+            const unique = dsDedupeRows(parsed.rows);
+            parsed.duplicateCount = parsed.rows.length - unique.length;
+            parsed.rows = unique;
+        }
+
+        return parsed;
+
+    } catch (err) {
+
+        if (err.name === "AbortError") {
+            return { status: false, timeout: true, transport: true, message: "Daily Sales server timeout. Please try again." };
+        }
+
+        return {
+            status: false,
+            transport: true,
+            message: err && err.message ? err.message : "Daily Sales API request failed."
+        };
+
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+/*
+ * Opening Date rule (v2.4): list rows dated before their store's Opening
+ * Date are removed here, once, for every page (Home, Management, Daily
+ * Sales). Uses the cached store list; if it cannot be loaded the rows are
+ * returned unchanged.
+ */
+async function callDailySalesAPI(action, data = {}, options = {}) {
+
+    const result = dsCallDailySalesRaw(action, data, options);
+
+    if (action !== "getDailySalesList" || typeof storeFilterRowsByOpening !== "function") {
+        return result;
+    }
+
+    const [list, stores] = await Promise.all([
+        result,
+        dsCallDailySalesRaw(
+            "getDailySalesStores",
+            { username: data.username || "", role: data.role || "" },
+            { priority: !!options.priority }
+        ).catch(() => null)
+    ]);
+
+    if (!list || !list.status || !Array.isArray(list.rows) || !stores || !stores.status || !Array.isArray(stores.stores)) {
+        return list;
+    }
+
+    const rows = storeFilterRowsByOpening(list.rows, stores.stores);
+
+    return rows.length === list.rows.length ? list : { ...list, rows: rows };
+}
+
+async function dsCallDailySalesRaw(action, data = {}, options = {}) {
 
     const url =
-        typeof CONFIG !== "undefined" &&
-        CONFIG.DAILY_SALES_API_URL
+        typeof CONFIG !== "undefined" && CONFIG.DAILY_SALES_API_URL
             ? CONFIG.DAILY_SALES_API_URL
             : "";
 
     if (!url) {
-        return {
-            status: false,
-            message: "Daily Sales API URL is not configured."
-        };
+        return { status: false, message: "Daily Sales API URL is not configured." };
     }
 
-    const controller = new AbortController();
+    if (!navigator.onLine) {
+        return { status: false, message: "No internet connection. Please reconnect and try again." };
+    }
 
-    const timeout = setTimeout(() => {
-        controller.abort();
-    }, 10000);
+    const isRead = /^get/i.test(String(action));
 
-    try {
+    if (!isRead) {
+        dsClearApiCache();
+        return dsRunLimited(() => dsFetchDailySales(url, action, data, DS_WRITE_TIMEOUT_MS));
+    }
 
-        const payload = JSON.stringify({
-            action: action,
-            data: data
+    const key = action + "|" + JSON.stringify(data);
+    const cached = dsApiCache.get(key);
+
+    if (!options.fresh && cached && (Date.now() - cached.time) < DS_CACHE_TTL_MS) {
+        return cached.promise;
+    }
+
+    const fetchFresh = (priority, background) => {
+        const promise = dsRunLimited(() => dsFetchDailySales(url, action, data), priority);
+        if (!background) dsApiCache.set(key, { time: Date.now(), promise: promise });
+
+        /* Never cache failures. */
+        promise.then(result => {
+            if (!result || !result.status) {
+                if (dsApiCache.get(key)?.promise === promise) dsApiCache.delete(key);
+                return;
+            }
+            if (background) dsApiCache.set(key, { time: Date.now(), promise: promise });
+            const before = dsStoreGet(key);
+            dsStorePut(key, result);
+            if (before && JSON.stringify(before.r) !== JSON.stringify(result)) {
+                dsAnnounceUpdate();
+            }
         });
 
-        /*
-         * IMPORTANT:
-         * Do NOT set Content-Type: application/json here.
-         *
-         * Google Apps Script Web Apps can trigger a browser
-         * preflight request when application/json is used.
-         * The Web App does not need that preflight.
-         *
-         * Sending the JSON string without custom headers keeps
-         * this as a simple POST request. Apps Script receives it
-         * through e.postData.contents.
-         */
-        const response = await fetch(
-            url,
-            {
-                method: "POST",
-                body: payload,
-                redirect: "follow",
-                signal: controller.signal
+        return promise;
+    };
+
+    /* Saved copy on this device: show it now, refresh it in the background. */
+    if (!options.fresh) {
+        const saved = dsStoreGet(key);
+        if (saved && saved.r && saved.r.status) {
+            const quick = Promise.resolve(saved.r);
+            dsApiCache.set(key, { time: Date.now(), promise: quick });
+            if (!dsRevalidated.has(key)) {
+                dsRevalidated.add(key);
+                fetchFresh(false, true);
             }
-        );
-
-        clearTimeout(timeout);
-
-        if (!response.ok) {
-            throw new Error(
-                "HTTP " + response.status
-            );
+            return quick;
         }
-
-        return await response.json();
-
-    } catch (err) {
-
-        clearTimeout(timeout);
-
-        if (err.name === "AbortError") {
-            return {
-                status: false,
-                message: "Daily Sales Server Timeout"
-            };
-        }
-
-        return {
-            status: false,
-            message:
-                err && err.message
-                    ? err.message
-                    : "Daily Sales API request failed."
-        };
     }
+
+    return fetchFresh(!!options.priority);
 }
 
 
@@ -132,11 +390,12 @@ function dsSetListLoading(show) {
         overlay.style.display = "none";
         overlay.style.alignItems = "center";
         overlay.style.justifyContent = "center";
-        overlay.style.background = "rgba(255,255,255,.82)";
-        overlay.style.backdropFilter = "blur(2px)";
+        overlay.style.background = "rgba(15,23,42,.10)";
+        overlay.style.backdropFilter = "blur(3px)";
         overlay.style.zIndex = "20";
         overlay.style.borderRadius = "18px";
         overlay.style.fontSize = "14px";
+        overlay.style.minHeight = "220px";
         overlay.style.fontWeight = "700";
         overlay.style.color = "#334155";
 
@@ -148,11 +407,18 @@ function dsSetListLoading(show) {
         box.style.display = "flex";
         box.style.alignItems = "center";
         box.style.gap = "10px";
-        box.style.padding = "12px 16px";
-        box.style.borderRadius = "10px";
+        box.style.padding = "16px 20px";
+        box.style.borderRadius = "14px";
         box.style.background = "#fff";
         box.style.boxShadow =
-            "0 8px 24px rgba(15,23,42,.12)";
+            "0 12px 30px rgba(15,23,42,.18)";
+        box.style.border = "1px solid rgba(11,122,59,.12)";
+
+        const spinner = overlay.querySelector("i");
+        if(spinner){
+            spinner.style.color = "#0B7A3B";
+            spinner.style.fontSize = "18px";
+        }
 
         const tableBody =
             document.getElementById(
@@ -237,37 +503,13 @@ async function openDailySales() {
 
     dsSetFormLabels();
 
-    if (!dsHasAccess()) {
+    if (typeof showView === "function") {
+        if (!showView("daily-sales")) {
+            return;
+        }
+    } else if (!dsHasAccess()) {
         return;
     }
-
-    document
-        .getElementById("dailySalesContainer")
-        ?.style.setProperty(
-            "display",
-            "block"
-        );
-
-    document
-        .getElementById("homeContainer")
-        ?.style.setProperty(
-            "display",
-            "none"
-        );
-
-    document
-        .getElementById("otModule")
-        ?.style.setProperty(
-            "display",
-            "none"
-        );
-
-    document
-        .getElementById("userManagementContainer")
-        ?.style.setProperty(
-            "display",
-            "none"
-        );
 
     await dsLoad();
 }
@@ -367,6 +609,8 @@ async function dsLoad(
         dsPopulateStoreSelect();
         dsRenderTable();
 
+        dsShowDuplicateNotice(listResponse.duplicateCount || 0);
+
         // ADDITIVE ONLY: refresh the full Area/master store list for the
         // Store Not Submitted section. This is kept separate from the
         // existing Daily Sales list/store logic so no existing function
@@ -397,6 +641,37 @@ async function dsLoad(
 
         dsSetListLoading(false);
     }
+}
+
+/* Tell admins when the sheet holds duplicate rows that the list hides. */
+function dsShowDuplicateNotice(count) {
+
+    const table = document.getElementById("dsTableBody")?.closest("table");
+    const host = table?.parentElement;
+
+    if (!host) {
+        return;
+    }
+
+    let notice = document.getElementById("dsDuplicateNotice");
+
+    if (!count) {
+        if (notice) notice.remove();
+        return;
+    }
+
+    if (!notice) {
+        notice = document.createElement("div");
+        notice.id = "dsDuplicateNotice";
+        notice.className = "ds-duplicate-notice";
+        notice.setAttribute("role", "status");
+        host.parentElement.insertBefore(notice, host);
+    }
+
+    notice.innerHTML =
+        '<i class="fa-solid fa-triangle-exclamation"></i>' +
+        `<span>${count} duplicate record${count === 1 ? "" : "s"} for this date ` +
+        `${count === 1 ? "was" : "were"} found in the sheet. Only the latest record per store is shown and counted.</span>`;
 }
 
 /* ==========================================
@@ -984,10 +1259,28 @@ function dsPopulateStoreSelect() {
         return;
     }
 
+    const previous = select.value;
+
+    /*
+     * Opening Date rule: only stores already open on the form's Business
+     * Date (or today, before a date is picked). When editing an existing
+     * record the full list is kept so its store can always be shown.
+     */
+    const formDate =
+        (typeof storeDateISO === "function" && storeDateISO(dsGet("dsBusinessDate"))) ||
+        dsTodayISO();
+
+    const available =
+        typeof storesOpenOn === "function"
+            ? dsStores.filter(function (store) {
+                return !!dsEditId || storeIsOpenOn(store, formDate);
+            })
+            : dsStores;
+
     select.innerHTML =
         '<option value="">Select Store No</option>';
 
-    [...dsStores]
+    [...available]
         .sort(
             function (a, b) {
                 const aNo =
@@ -1031,6 +1324,10 @@ function dsPopulateStoreSelect() {
             select.appendChild(option);
         }
     );
+
+    if (previous && [...select.options].some(function (o) { return o.value === previous; })) {
+        select.value = previous;
+    }
 }
 
 
@@ -1175,6 +1472,8 @@ function dsOpenAdd() {
 
     dsResetFields();
 
+    dsPopulateStoreSelect();
+
     document.getElementById(
         "dsFormTitle"
     ).textContent =
@@ -1240,6 +1539,8 @@ function dsOpenEdit(id) {
 
     dsEditId =
         row.dsId;
+
+    dsPopulateStoreSelect();
 
     document.getElementById(
         "dsFormTitle"
@@ -1595,87 +1896,147 @@ async function dsSave() {
         return;
     }
 
+    /* Opening Date rule: no Daily Sales before the store opens. */
+    const formStore = dsStores.find(function (store) {
+        return String(store.storeNo) === String(storeNo);
+    });
+
+    if (formStore && typeof storeIsOpenOn === "function" && !storeIsOpenOn(formStore, businessDate)) {
+
+        dsShowError(
+            `Store ${formStore.storeNo} opens on ${dsFormatDisplayDate(storeOpeningISO(formStore))}. ` +
+            "Daily Sales cannot be entered before the Opening Date."
+        );
+
+        return;
+    }
+
+    if (dsSaveInFlight) {
+        return;
+    }
+
+    dsSaveInFlight = true;
+
     const user =
         dsGetCurrentUser() || {};
-
-    const data = {
-
-        mode:
-            dsEditId
-                ? "edit"
-                : "add",
-
-        dsId:
-            dsEditId,
-
-        dailySalesNo:
-            dsGet("dsDailySalesNo") ===
-            "Auto Generate"
-                ? ""
-                : dsGet(
-                    "dsDailySalesNo"
-                ),
-
-        storeNo:
-            storeNo,
-
-        businessDate:
-            businessDate,
-
-        totalSales:
-            dsNum("dsTotalSales"),
-
-        totalMerchandiseSales:
-            dsNum(
-                "dsTotalMerchandiseSales"
-            ),
-
-        services:
-            dsNum("dsServices"),
-
-        food:
-            dsNum("dsFood"),
-
-        beverage:
-            dsNum("dsBeverage"),
-
-        generalMerchandise:
-            dsNum(
-                "dsGeneralMerchandise"
-            ),
-
-        tobacco:
-            dsNum("dsTobacco"),
-
-        supply:
-            dsNum("dsSupply"),
-
-        foodService:
-            dsNum("dsFoodService"),
-
-        alcoholic:
-            dsNum("dsAlcoholic"),
-
-        totalCustomer:
-            dsNum("dsTotalCustomer")
-    };
 
     const button =
         document.getElementById(
             "dsSaveButton"
         );
 
-    if (button) {
+    const setButton = function (html) {
+        if (button) {
+            button.disabled = true;
+            button.innerHTML = html;
+        }
+    };
 
-        button.disabled = true;
-
-        button.innerHTML =
-            '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
-    }
+    setButton('<i class="fa-solid fa-spinner fa-spin"></i> Checking...');
 
     try {
 
-        const response =
+        /*
+         * DUPLICATE GUARD
+         * One Daily Sales record per Store No + Business Date. Always ask
+         * the server (uncached) before saving: another user or device may
+         * have submitted this store since the list was loaded.
+         */
+        const existing =
+            await dsFindExisting(storeNo, businessDate);
+
+        if (!existing.ok) {
+
+            dsShowError(
+                "Unable to check for an existing record. Please try again." +
+                (existing.message ? " (" + existing.message + ")" : "")
+            );
+
+            return;
+        }
+
+        if (
+            existing.row &&
+            String(existing.row.dsId) !== String(dsEditId || "")
+        ) {
+
+            const proceed =
+                await dsConfirmReplaceExisting(existing.row);
+
+            if (!proceed) {
+                return;
+            }
+
+            /* Update the existing record instead of adding a second one. */
+            dsEditId = existing.row.dsId;
+            dsSet("dsDailySalesNo", existing.row.dailySalesNo || "");
+        }
+
+        const data = {
+
+            mode:
+                dsEditId
+                    ? "edit"
+                    : "add",
+
+            dsId:
+                dsEditId,
+
+            dailySalesNo:
+                dsGet("dsDailySalesNo") ===
+                "Auto Generate"
+                    ? ""
+                    : dsGet(
+                        "dsDailySalesNo"
+                    ),
+
+            storeNo:
+                storeNo,
+
+            businessDate:
+                businessDate,
+
+            totalSales:
+                dsNum("dsTotalSales"),
+
+            totalMerchandiseSales:
+                dsNum(
+                    "dsTotalMerchandiseSales"
+                ),
+
+            services:
+                dsNum("dsServices"),
+
+            food:
+                dsNum("dsFood"),
+
+            beverage:
+                dsNum("dsBeverage"),
+
+            generalMerchandise:
+                dsNum(
+                    "dsGeneralMerchandise"
+                ),
+
+            tobacco:
+                dsNum("dsTobacco"),
+
+            supply:
+                dsNum("dsSupply"),
+
+            foodService:
+                dsNum("dsFoodService"),
+
+            alcoholic:
+                dsNum("dsAlcoholic"),
+
+            totalCustomer:
+                dsNum("dsTotalCustomer")
+        };
+
+        setButton('<i class="fa-solid fa-spinner fa-spin"></i> Saving...');
+
+        let response =
             await callDailySalesAPI(
                 "saveDailySales",
                 {
@@ -1689,6 +2050,29 @@ async function dsSave() {
                         data
                 }
             );
+
+        /*
+         * A timeout does not mean the save failed: Apps Script may still
+         * have written the row. Check before telling the user to retry.
+         */
+        if (!response?.status && response?.transport) {
+
+            const verify =
+                await dsFindExisting(storeNo, businessDate);
+
+            const num = function (v) {
+                return Math.round((Number(String(v ?? "").replace(/,/g, "")) || 0) * 100);
+            };
+
+            if (
+                verify.ok &&
+                verify.row &&
+                num(verify.row.totalMerchandiseSales) === num(data.totalMerchandiseSales) &&
+                num(verify.row.totalCustomer) === num(data.totalCustomer)
+            ) {
+                response = { status: true };
+            }
+        }
 
         if (!response?.status) {
 
@@ -1721,6 +2105,8 @@ async function dsSave() {
 
     } finally {
 
+        dsSaveInFlight = false;
+
         if (button) {
 
             button.disabled = false;
@@ -1728,6 +2114,33 @@ async function dsSave() {
             button.textContent = "Save";
         }
     }
+}
+
+
+async function dsConfirmReplaceExisting(row) {
+
+    const message =
+        `Store ${row.storeNo} - ${row.storeName || ""} already has Daily Sales for ${row.businessDate}` +
+        ` (Merchandise Sales ${dsFormatAmount(String(row.totalMerchandiseSales ?? "").replace(/,/g, ""))}).`;
+
+    if (typeof Swal === "undefined") {
+        return window.confirm(message + "\n\nUpdate the existing record with these values?");
+    }
+
+    const result = await Swal.fire({
+        icon: "warning",
+        title: "Already submitted",
+        html: dsEsc(message) + "<br><br>Update the existing record with the values you entered?",
+        showCancelButton: true,
+        reverseButtons: true,
+        focusCancel: true,
+        confirmButtonText: "Update existing",
+        cancelButtonText: "Cancel",
+        confirmButtonColor: "#0B7A3B",
+        cancelButtonColor: "#64748B"
+    });
+
+    return !!result.isConfirmed;
 }
 
 
@@ -2503,10 +2916,15 @@ function dsGetNotSubmittedStores_() {
         }).filter(Boolean)
     );
 
-    const masterStores =
+    let masterStores =
         (Array.isArray(dsSubmissionMasterStores) && dsSubmissionMasterStores.length)
             ? dsSubmissionMasterStores
             : (dsStores || []);
+
+    /* Opening Date rule: a store is not "missing" before it opens. */
+    if (typeof storesOpenOn === "function") {
+        masterStores = storesOpenOn(masterStores, dsSelectedDate);
+    }
 
     return masterStores
         .filter(function (store) {
@@ -2610,10 +3028,15 @@ function dsRenderNotSubmittedStores() {
 
     // Prefer the dedicated full master-store list. Fall back to the
     // existing store cache only if the additive request has not returned.
-    const masterStores =
+    let masterStores =
         (Array.isArray(dsSubmissionMasterStores) && dsSubmissionMasterStores.length)
             ? dsSubmissionMasterStores
             : (dsStores || []);
+
+    /* Opening Date rule: a store is not "missing" before it opens. */
+    if (typeof storesOpenOn === "function") {
+        masterStores = storesOpenOn(masterStores, dsSelectedDate);
+    }
 
     const missing = masterStores
         .filter(function (store) {
@@ -2883,3 +3306,52 @@ document.addEventListener(
         dsSetFormLabels();
     }
 );
+
+
+/* ==========================================
+   REFRESH THE VISIBLE PAGE WHEN NEWER DATA ARRIVES (v2.3)
+   The first paint may come from the copy saved on this device; when the
+   background refresh brings different figures, redraw what is on screen.
+========================================== */
+window.addEventListener("storeapps:ds-updated", function () {
+
+    const view = typeof appCurrentView !== "undefined" ? appCurrentView : "";
+
+    if (view === "home" && typeof loadHomeSalesDashboard === "function") {
+        loadHomeSalesDashboard(typeof homeSalesDate !== "undefined" ? homeSalesDate : "");
+        return;
+    }
+
+    if (view === "management" && typeof loadManagementSalesDashboard === "function") {
+        loadManagementSalesDashboard(typeof mgmtSalesDate !== "undefined" ? mgmtSalesDate : "");
+        return;
+    }
+
+    if (view === "daily-sales") {
+        /* Never redraw under an open form: it would reset the store list. */
+        const form = document.getElementById("dailySalesFormWrapper");
+        const formOpen = form && form.style.display !== "none";
+        if (!formOpen) dsLoad(dsSelectedDate);
+    }
+});
+
+
+/* Business Date changed in the form: refresh the store list for that date. */
+document.addEventListener("change", function (event) {
+
+    if (!event.target || event.target.id !== "dsBusinessDate") {
+        return;
+    }
+
+    const select = document.getElementById("dsStoreNo");
+    const before = select ? select.value : "";
+
+    dsPopulateStoreSelect();
+
+    if (before && select && select.value !== before) {
+        dsStoreChanged();
+        dsShowError(
+            `Store ${before} is not open yet on ${dsGet("dsBusinessDate")}. Please choose another store or date.`
+        );
+    }
+});
