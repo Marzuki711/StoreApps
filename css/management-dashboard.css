@@ -1,0 +1,686 @@
+/* =========================================================
+   MANAGEMENT SALES DASHBOARD — PREMIUM KPI SUMMARY UI
+   UI ONLY — existing data/API/calculation functions unchanged
+   ========================================================= */
+
+.mgmt-dashboard{
+    width:100%;
+    max-width:1480px;
+    margin:0 auto;
+    padding:22px 24px 34px;
+    box-sizing:border-box;
+    color:#172033;
+}
+
+.mgmt-header{
+    display:flex;
+    align-items:flex-end;
+    justify-content:space-between;
+    gap:32px;
+    margin-bottom:18px;
+}
+
+.mgmt-eyebrow,.mgmt-section-eyebrow{
+    color:#b5122b;
+    font-size:8.5px;
+    font-weight:900;
+    letter-spacing:.19em;
+    text-transform:uppercase;
+}
+
+.mgmt-header h1{
+    margin:6px 0 5px;
+    color:#101d33;
+    font-size:32px;
+    line-height:1.02;
+    font-weight:900;
+    letter-spacing:-.04em;
+}
+
+.mgmt-header p{
+    margin:0;
+    color:#718096;
+    font-size:12.5px;
+    line-height:1.4;
+}
+
+.mgmt-date-control{
+    width:228px;
+    flex:0 0 228px;
+}
+
+.mgmt-date-control label{
+    display:block;
+    margin:0 0 7px;
+    color:#34435a;
+    font-size:8.5px;
+    font-weight:850;
+}
+
+.mgmt-date-input-wrap{
+    position:relative;
+    width:100%;
+}
+
+.mgmt-date-input-wrap input#mgmtSalesDateDisplay{
+    appearance:none;
+    -webkit-appearance:none;
+    width:100%;
+    height:48px;
+    padding:0 48px 0 16px;
+    box-sizing:border-box;
+    border:1px solid #d8e1ec;
+    border-radius:15px;
+    background:#fff;
+    color:#172033;
+    font-size:14px;
+    font-weight:850;
+    outline:none;
+    cursor:pointer;
+    box-shadow:0 5px 18px rgba(30,48,76,.045);
+    transition:border-color .2s ease,box-shadow .2s ease;
+}
+
+.mgmt-date-input-wrap input#mgmtSalesDateDisplay:focus{
+    border-color:#cbd7e5;
+    box-shadow:0 7px 20px rgba(30,48,76,.07);
+}
+
+.mgmt-date-input-wrap input#mgmtSalesDate{
+    position:absolute;
+    width:1px;
+    height:1px;
+    padding:0;
+    margin:-1px;
+    overflow:hidden;
+    clip:rect(0,0,0,0);
+    white-space:nowrap;
+    border:0;
+}
+
+.mgmt-date-input-wrap button#mgmtSalesDateIcon{
+    position:absolute;
+    right:13px;
+    top:50%;
+    width:30px;
+    height:30px;
+    transform:translateY(-50%);
+    display:grid;
+    place-items:center;
+    padding:0;
+    border:0;
+    border-radius:9px;
+    background:transparent;
+    color:#172033;
+    cursor:pointer;
+    z-index:3;
+}
+
+.mgmt-date-input-wrap button#mgmtSalesDateIcon:hover{
+    background:#f1f5f9;
+}
+
+.mgmt-date-input-wrap button#mgmtSalesDateIcon:focus-visible{
+    outline:2px solid #b5122b;
+    outline-offset:2px;
+}
+
+.mgmt-date-input-wrap button#mgmtSalesDateIcon i{
+    font-size:15px;
+    pointer-events:none;
+}
+
+.mgmt-section{
+    padding:0;
+}
+
+.mgmt-section-heading{
+    display:flex;
+    align-items:flex-end;
+    justify-content:space-between;
+    gap:16px;
+    margin-bottom:9px;
+}
+
+.mgmt-section-title .mgmt-section-eyebrow{
+    display:flex;
+    align-items:center;
+    gap:7px;
+}
+
+.mgmt-section-title .mgmt-section-eyebrow i{
+    font-size:8.5px;
+}
+
+.mgmt-section-heading h2{
+    margin:5px 0 0;
+    color:#17243a;
+    font-size:19px;
+    font-weight:900;
+    letter-spacing:-.025em;
+}
+
+.mgmt-period{
+    color:#7d8ba0;
+    font-size:8.5px;
+    font-weight:800;
+}
+
+.mgmt-kpi-grid{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+}
+
+.mgmt-kpi-card{
+    position:relative;
+    min-width:0;
+    min-height:178px;
+    padding:14px 17px 15px;
+    overflow:hidden;
+    border:1px solid #e0e6ee;
+    border-radius:18px;
+    background:#fff;
+    box-shadow:0 8px 24px rgba(25,43,67,.065),0 1px 2px rgba(25,43,67,.025);
+    box-sizing:border-box;
+    transition:transform .18s ease,box-shadow .18s ease;
+}
+
+.mgmt-kpi-card:hover{
+    transform:translateY(-2px);
+    box-shadow:0 13px 28px rgba(25,43,67,.095),0 2px 4px rgba(25,43,67,.03);
+}
+
+.mgmt-kpi-card::after{
+    content:"";
+    position:absolute;
+    left:14px;
+    right:14px;
+    top:0;
+    height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),transparent);
+    pointer-events:none;
+}
+
+.mgmt-kpi-card .mgmt-kpi-label{
+    color:#53657d;
+    letter-spacing:.035em;
+}
+
+.mgmt-card-accent{
+    position:absolute;
+    left:0;
+    top:0;
+    bottom:0;
+    width:5px;
+    background:#6a8190;
+}
+
+.mgmt-card-apsd .mgmt-card-accent{background:#16a05d}
+.mgmt-card-mtd .mgmt-card-accent{background:#d71936}
+.mgmt-card-weekly .mgmt-card-accent{background:#f58220}
+
+.mgmt-kpi-top{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    margin-bottom:9px;
+}
+
+.mgmt-icon{
+    width:36px;
+    height:36px;
+    display:grid;
+    place-items:center;
+    border-radius:10px;
+    color:#b5122b;
+    background:#f8e8eb;
+    border:1px solid #f0d0d6;
+    box-shadow:none;
+}
+
+.mgmt-icon i{font-size:14px}
+
+.mgmt-icon-budget{background:#e9eef1;border-color:#dce4e8;color:#526c78}
+.mgmt-icon-apsd{background:#e2f2e9;border-color:#cde8d9;color:#138b50}
+.mgmt-icon-mtd{background:#fbe3e6;border-color:#f3c8ce;color:#d71936}
+.mgmt-icon-weekly{background:#fff0e3;border-color:#f7d9bd;color:#e97612}
+
+.mgmt-kpi-tag{
+    color:#8995a6;
+    font-size:8.5px;
+    font-weight:900;
+    letter-spacing:.14em;
+}
+
+.mgmt-kpi-label{
+    color:#718096;
+    font-size:9.5px;
+    font-weight:900;
+    margin-bottom:5px;
+    text-transform:uppercase;
+    letter-spacing:.02em;
+}
+
+.mgmt-kpi-value{
+    color:#253247;
+    font-size:30px;
+    line-height:1.05;
+    font-weight:950;
+    letter-spacing:-.035em;
+    white-space:nowrap;
+}
+
+.mgmt-kpi-note{
+    margin-top:4px;
+    color:#8a96a6;
+    font-size:9px;
+    line-height:1.35;
+}
+
+.mgmt-dual-values{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:10px;
+    margin-top:4px;
+}
+
+.mgmt-dual-values small{
+    display:block;
+    color:#98a3b3;
+    font-size:9px;
+    margin-bottom:4px;
+}
+
+.mgmt-dual-values strong{
+    display:block;
+    color:#253247;
+    font-size:18px;
+    line-height:1.08;
+    white-space:nowrap;
+    font-weight:900;
+}
+
+.mgmt-variance{
+    margin-top:9px;
+    font-size:18px;
+    font-weight:950;
+}
+
+.mgmt-percent{
+    display:inline-flex;
+    align-items:center;
+    width:max-content;
+    margin-top:5px;
+    padding:4px 8px;
+    border-radius:999px;
+    font-size:9px;
+    line-height:1;
+    font-weight:900;
+    white-space:nowrap;
+}
+
+.mgmt-percent.mgmt-positive{
+    color:#12874e !important;
+    background:#e2f5ea !important;
+}
+
+.mgmt-percent.mgmt-negative{
+    color:#d71936 !important;
+    background:#fde7ea !important;
+}
+
+.mgmt-percent.mgmt-neutral{
+    color:#68768a !important;
+    background:#eef2f6 !important;
+}
+
+.mgmt-positive{color:#12874e !important;background:transparent !important}
+.mgmt-negative{color:#d71936 !important;background:transparent !important}
+.mgmt-neutral{color:#68768a !important;background:transparent !important}
+
+.mgmt-week-positive{color:#0b8a4a !important;background:#e2f5ea !important}
+.mgmt-week-negative{color:#d71936 !important;background:#fde7ea !important}
+.mgmt-week-neutral{color:#68768a !important;background:#eef2f6 !important}
+
+.mgmt-weekly-row{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:8px;
+    margin-top:3px;
+}
+
+.mgmt-weekly-metric{
+    min-width:0;
+    padding:9px 10px 9px;
+    border-radius:10px;
+    background:#f7f9fc;
+    border:1px solid #e4e9f0;
+}
+
+.mgmt-weekly-metric span{
+    display:block;
+    color:#67758a;
+    font-size:9px;
+    font-weight:900;
+    line-height:1.25;
+}
+
+.mgmt-weekly-metric span i{
+    color:#b5122b;
+    margin-right:4px;
+}
+
+.mgmt-weekly-metric strong{
+    display:block;
+    margin-top:4px;
+    color:#253247;
+    font-size:18px;
+    line-height:1.08;
+    font-weight:950;
+    white-space:nowrap;
+}
+
+.mgmt-weekly-metric small{
+    display:block;
+    margin-top:4px;
+    color:#8b97a7;
+    font-size:9px;
+    line-height:1.3;
+}
+
+.mgmt-week-change{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:max-content;
+    margin-top:5px;
+    padding:4px 8px;
+    border-radius:999px;
+    font-size:9px;
+    line-height:1;
+    font-weight:950;
+    letter-spacing:.01em;
+}
+
+.mgmt-week-periods{
+    display:none;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:5px;
+    margin-top:13px;
+    color:#7e8ba0;
+    font-size:8.5px;
+    font-weight:800;
+    line-height:1.35;
+}
+
+.mgmt-week-periods span:nth-child(2){
+    color:#b1bac6;
+    font-weight:900;
+}
+
+.mgmt-dashboard-note{
+    display:flex;
+    align-items:flex-start;
+    gap:9px;
+    margin-top:13px;
+    padding:10px 13px;
+    border:1px solid #dce6f1;
+    border-radius:14px;
+    background:#f5f9fe;
+    color:#536b89;
+    font-size:9px;
+    line-height:1.35;
+}
+
+.mgmt-dashboard-note > i{
+    margin-top:1px;
+    color:#2d6aa3;
+    font-size:14px;
+}
+
+.mgmt-dashboard-note strong{
+    color:#274f79;
+}
+
+.mgmt-dashboard-note span{
+    display:block;
+    margin-top:3px;
+    color:#7488a1;
+}
+
+.mgmt-loading{
+    position:fixed;
+    inset:0;
+    z-index:99990;
+    display:none;
+    align-items:center;
+    justify-content:center;
+    min-height:100vh;
+    margin:0;
+    padding:24px;
+    background:#111b46;
+    color:#fff;
+}
+
+.mgmt-loading .sa-full-loading{
+    width:min(360px,88vw);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:18px;
+    text-align:center;
+}
+
+.mgmt-loading .sa-full-loading-ring{
+    width:158px;
+    height:158px;
+    display:grid;
+    place-items:center;
+    border-radius:50%;
+    position:relative;
+    background:
+        conic-gradient(
+            #0B7A3B 0deg,
+            #0B7A3B var(--loading-progress, 0deg),
+            rgba(255,255,255,.16) var(--loading-progress, 0deg),
+            rgba(255,255,255,.16) 360deg
+        );
+    box-shadow:0 0 30px rgba(11,122,59,.18);
+}
+
+.mgmt-loading .sa-full-loading-ring::before{
+    content:"";
+    position:absolute;
+    inset:9px;
+    border-radius:50%;
+    background:#111b46;
+    border:1px solid rgba(255,255,255,.12);
+}
+
+.mgmt-loading .sa-full-loading-percent{
+    position:relative;
+    z-index:1;
+    color:#fff;
+    font-size:32px;
+    line-height:1;
+    font-weight:900;
+    letter-spacing:-.03em;
+}
+
+.mgmt-loading .sa-full-loading-text{
+    color:#fff;
+    font-size:16px;
+    line-height:1;
+    font-weight:800;
+    letter-spacing:.02em;
+}
+
+@media(max-width:600px){
+    .mgmt-kpi-card{min-height:165px;padding:13px 14px 14px}
+    .mgmt-kpi-value{font-size:26px}
+    .mgmt-dual-values strong{font-size:16px}
+    .mgmt-variance{font-size:16px}
+    .mgmt-kpi-grid{gap:10px}
+    .mgmt-loading .sa-full-loading-ring{width:138px;height:138px}
+    .mgmt-loading .sa-full-loading-percent{font-size:29px}
+    .mgmt-loading .sa-full-loading-text{font-size:14px}
+}
+
+.mgmt-error{
+    margin-top:16px;
+    padding:12px 14px;
+    border:1px solid #f0c8cf;
+    border-radius:12px;
+    background:#fff4f5;
+    color:#b5122b;
+    font-size:8.5px;
+    font-weight:700;
+}
+
+@media (max-width:1100px){
+    .mgmt-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+@media (max-width:700px){
+    .mgmt-dashboard{padding:20px 14px 30px}
+    .mgmt-header{align-items:stretch;flex-direction:column;gap:10px;margin-bottom:25px}
+    .mgmt-header h1{font-size:29px}
+    .mgmt-date-control{width:100%;flex:0 0 auto}
+    .mgmt-section-heading{align-items:flex-start;flex-direction:column;gap:6px}
+    .mgmt-kpi-grid{grid-template-columns:1fr;gap:12px}
+    .mgmt-kpi-card{min-height:0;padding:18px;border-radius:17px}
+    .mgmt-kpi-value{font-size:26px}
+    .mgmt-weekly-row{gap:8px}
+    .mgmt-weekly-metric{padding:10px 9px}
+    .mgmt-dashboard-note{font-size:9px}
+}
+
+
+/* COMPACT PREMIUM KPI TUNING — UI ONLY */
+.mgmt-kpi-card{min-height:205px;padding:15px 18px 16px;}
+.mgmt-kpi-top{margin-bottom:9px;}
+.mgmt-icon{width:38px;height:38px;border-radius:10px;}
+.mgmt-kpi-label{font-size:10.5px;margin-bottom:6px;}
+.mgmt-kpi-value{font-size:30px;line-height:1.05;}
+.mgmt-kpi-note{margin-top:6px;font-size:10px;line-height:1.3;}
+.mgmt-dual-values{gap:10px;margin-top:3px;}
+.mgmt-dual-values small{font-size:9px;margin-bottom:3px;}
+.mgmt-dual-values strong{font-size:18px;line-height:1.1;}
+.mgmt-variance{margin-top:12px;font-size:17px;line-height:1.05;}
+.mgmt-percent{margin-top:5px;padding:4px 8px;font-size:10px;}
+.mgmt-weekly-row{gap:8px;margin-top:1px;}
+.mgmt-weekly-metric{padding:9px 10px 9px;border-radius:10px;}
+.mgmt-weekly-metric span{font-size:9px;}
+.mgmt-weekly-metric strong{margin-top:4px;font-size:17px;}
+.mgmt-weekly-metric small{margin-top:3px;font-size:8.5px;}
+.mgmt-week-change{margin-top:5px;padding:4px 7px;font-size:9px;}
+.mgmt-dashboard-note{margin-top:13px;padding:10px 13px;font-size:9.5px;}
+@media (max-width:700px){
+ .mgmt-dashboard{padding:18px 12px 26px;}
+ .mgmt-header{gap:14px;margin-bottom:20px;}
+ .mgmt-header h1{font-size:28px;}
+ .mgmt-kpi-grid{gap:10px;}
+ .mgmt-kpi-card{min-height:0;padding:14px 15px;border-radius:15px;}
+ .mgmt-kpi-value{font-size:25px;}
+}
+
+/* =========================================================
+   PREMIUM MANAGEMENT DASHBOARD V2 — UI ONLY
+   Final visual override. No data/API/calculation changes.
+   ========================================================= */
+.mgmt-dashboard{padding:18px 22px 30px;}
+.mgmt-header{margin-bottom:16px;}
+.mgmt-header h1{font-size:32px;letter-spacing:-.045em;}
+.mgmt-section-heading{margin-bottom:9px;}
+.mgmt-section-heading h2{font-size:18px;}
+.mgmt-period{font-size:9px;}
+.mgmt-kpi-grid{gap:12px;}
+.mgmt-kpi-card{
+    min-height:174px;
+    padding:14px 17px 15px;
+    border-radius:18px;
+    box-shadow:0 7px 22px rgba(25,43,67,.065),0 1px 2px rgba(25,43,67,.025);
+}
+.mgmt-kpi-card:hover{transform:translateY(-1px);}
+.mgmt-kpi-card::after{
+    content:"";
+    position:absolute;
+    left:15px;
+    right:15px;
+    top:0;
+    height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),transparent);
+    pointer-events:none;
+}
+.mgmt-kpi-top{margin-bottom:8px;}
+.mgmt-icon{width:37px;height:37px;border-radius:10px;}
+.mgmt-icon i{font-size:14px;}
+.mgmt-kpi-tag{font-size:8px;letter-spacing:.15em;}
+.mgmt-kpi-label{
+    color:#52647b;
+    font-size:10px;
+    font-weight:900;
+    margin-bottom:5px;
+    letter-spacing:.025em;
+}
+.mgmt-kpi-value{font-size:30px;line-height:1.02;}
+.mgmt-kpi-note{margin-top:5px;font-size:9px;line-height:1.3;}
+.mgmt-dual-values{gap:14px;margin-top:2px;}
+.mgmt-dual-values small{font-size:8.5px;margin-bottom:3px;}
+.mgmt-dual-values strong{font-size:18px;line-height:1.05;}
+.mgmt-variance{margin-top:9px;font-size:18px;line-height:1.02;}
+.mgmt-percent{margin-top:4px;padding:4px 8px;font-size:9px;}
+.mgmt-weekly-row{gap:9px;margin-top:1px;}
+.mgmt-weekly-metric{padding:9px 10px 8px;border-radius:11px;}
+.mgmt-weekly-metric span{font-size:9px;}
+.mgmt-weekly-metric strong{margin-top:3px;font-size:17px;line-height:1.05;}
+.mgmt-weekly-metric small{margin-top:3px;font-size:8.5px;}
+.mgmt-week-change{margin-top:4px;padding:4px 8px;font-size:9px;}
+.mgmt-dashboard-note{margin-top:11px;padding:9px 12px;font-size:9px;}
+
+@media (max-width:700px){
+    .mgmt-dashboard{padding:16px 12px 26px;}
+    .mgmt-header{gap:12px;margin-bottom:18px;}
+    .mgmt-header h1{font-size:28px;}
+    .mgmt-kpi-grid{grid-template-columns:1fr;gap:10px;}
+    .mgmt-kpi-card{min-height:0;padding:14px 15px;border-radius:15px;}
+    .mgmt-kpi-value{font-size:26px;}
+    .mgmt-dual-values strong{font-size:17px;}
+    .mgmt-variance{font-size:17px;}
+}
+
+/* =========================================================
+   SALES INSIGHTS & ACTION PLAN — ADDITIVE ONLY
+   ========================================================= */
+.mgmt-insights-section{margin-top:22px;padding:20px;border:1px solid #e3eaf3;border-radius:20px;background:#fff;box-shadow:0 10px 28px rgba(30,55,90,.06)}
+.mgmt-insights-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:16px}
+.mgmt-insights-eyebrow{display:block;color:#7a8798;font-size:9px;font-weight:900;letter-spacing:.14em}
+.mgmt-insights-header h2{margin:4px 0 2px;color:#182536;font-size:18px;line-height:1.2}
+.mgmt-insights-header p{margin:0;color:#8090a3;font-size:10px;line-height:1.4}
+.mgmt-insights-status{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #e2e9f2;border-radius:999px;background:#f8fbff;color:#60738b;font-size:9px;font-weight:800;white-space:nowrap}
+.mgmt-insights-status i{font-size:10px}
+.mgmt-insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.mgmt-insight-card{min-width:0;padding:14px;border:1px solid #e5ebf2;border-radius:15px;background:#fbfcfe}
+.mgmt-insight-card-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.mgmt-insight-icon{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;background:#eef4fa;color:#4e6b89;font-size:14px;flex:0 0 auto}
+.mgmt-insight-card-head span{display:block;color:#8b98a8;font-size:8px;font-weight:900;letter-spacing:.1em}
+.mgmt-insight-card-head h3{margin:3px 0 0;color:#273548;font-size:11px;line-height:1.2}
+.mgmt-insight-list{display:flex;flex-direction:column;gap:8px}
+.mgmt-insight-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:9px 10px;border:1px solid #e9eef4;border-radius:10px;background:#fff}
+.mgmt-insight-row div{min-width:0;display:flex;align-items:center;gap:7px}
+.mgmt-insight-row strong{font-size:10px;color:#243449;white-space:nowrap}
+.mgmt-insight-row div span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#65758a;font-size:9px}
+.mgmt-insight-row b{align-self:center;font-size:10px;white-space:nowrap}
+.mgmt-insight-row small{grid-column:1 / -1;color:#8a98a8;font-size:8px;line-height:1.3}
+.mgmt-insight-negative{color:#b43a4d}
+.mgmt-insight-empty{padding:10px 4px;color:#8997a8;font-size:9px;line-height:1.4}
+.mgmt-insight-empty i{margin-right:5px}
+.mgmt-insight-actions{display:flex;flex-direction:column;gap:9px}
+.mgmt-action-item{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid #e9eef4;border-radius:10px;background:#fff;color:#66768a;font-size:9px;line-height:1.45}
+.mgmt-action-item i{margin-top:1px;color:#5b7593;font-size:11px;flex:0 0 auto}
+.mgmt-action-item strong{color:#293b50}
+@media (max-width:900px){.mgmt-insights-grid{grid-template-columns:1fr}.mgmt-insight-card{padding:13px}}
+@media (max-width:700px){.mgmt-insights-section{margin-top:16px;padding:14px;border-radius:16px}.mgmt-insights-header{flex-direction:column;gap:8px}.mgmt-insights-header h2{font-size:17px}.mgmt-insights-status{align-self:flex-start}}
