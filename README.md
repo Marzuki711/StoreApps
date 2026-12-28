@@ -2,6 +2,31 @@
 
 Store operations platform: Home sales dashboard, Daily Sales, Manual OT Claim, Management dashboard and User Management. Static front end (GitHub Pages / any static host) talking to two Google Apps Script Web Apps.
 
+## Version 3.8.3 — Employee Record tidy list
+
+- Mobile No removed from the Employee Record list. The table fits the page on a laptop (names wrap to two lines when the screen is narrow, other columns stay on one line); on a phone it scrolls sideways.
+- The list shows **20 employees per page** with page buttons (‹ 1 2 3 ›) under the table; search and the position filter go back to page 1.
+- Column labels: Employee Status → **Status**, Section Code → **Section** (list and import preview).
+
+## Version 3.8.2 — Employee Record table columns
+
+- The Employee Record list shows Date Joined, Birth Date and Employee Status after Superior Name (in place of OM and FM), then Mobile No. OM and FM are still saved and shown in the import preview.
+
+## Version 3.8.1 — Employee Record saves by header
+
+- Employee Record now writes every column of `Employee Database` by its header in row 1 (Employee No, Employee Name, Branch Code, Division Code, Department Code, Section Code, Position Code, Birth Date, Employee Status, Date Joined, Superior No, Superior Name, Email, Mobile No, National Id, OM, FM), so the sheet's own column order is kept. v3.8.0 assumed Section Code, Employee No, Employee Name, Position, OM, FM in A–F.
+- **Position Code** is saved as the short name (OPS02 → OM, …); no extra Position or Updated At column.
+- Manual OT Employee ID search (`getEmployeeDatabase` in `Code.gs`) also reads Section Code, Employee No, Employee Name, Position Code, OM and FM by header (A–F when the headers are missing).
+- Apps Script: replace `EmployeeRecord.gs` and `getEmployeeDatabase()` in `Code.gs`, deploy a new version.
+
+## Version 3.8.0 — Employee Record
+
+- New page **Employee › Employee Record** (permission column **Employee Database** in the `Permissions` sheet; Admin always). The "Employee" menu label shows when the user has Attendance or Employee Database.
+- **Import Excel** reads the HR Profile export in the browser and shows a preview: New (added), Already saved (replaced), Not in this file (kept as is). **Save to Employee Database** writes to the `Employee Database` sheet, matched by Employee No.
+- On import: Position = short name of Position Code (OPS02 OM, OPS66 SV1, OPS73 SV2, OPS67 ASV, OPS68 CM, OPS08 SM, OPS09 ASM, OPS15 PT, OPS52 FW, OPS71 FC, OPS62 SC); Section Code = the number after the last "-", 4 digits (FM208-735 → 0735, CS-3428 → 3428, NA stays NA); Superior Name = Employee Name of Superior No; OM = Employee Name of the OM above the employee; FM = the saved FM, else REPORT PORTAL ADMIN.
+- Columns A–F of `Employee Database` stay Section Code, Employee No, Employee Name, Position, OM, FM, so Manual OT's Employee ID search keeps working (its cache is cleared on save). The other fields are written under their own headers; other columns are not touched.
+- Apps Script: add `docs/apps-script/EmployeeRecord.gs`, the two `case`s in `doPost` (`getEmployeeRecords`, `saveEmployeeRecords`, see `Code.gs`) and deploy a new version.
+
 ## Version 3.5.1 — Attendance permission
 
 - The Attendance page and its "Employee" menu section now use their own **Attendance** permission (column "Attendance" in the `Permissions` sheet) in place of Employee Database. Admins keep full access.
