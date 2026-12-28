@@ -2,6 +2,23 @@
 
 Store operations platform: Home sales dashboard, Daily Sales, Manual OT Claim, Management dashboard and User Management. Static front end (GitHub Pages / any static host) talking to two Google Apps Script Web Apps.
 
+## Version 3.9.1 — Headcount: employees per store
+
+- Click a store row (or its › button) to show the store's employees under it: Section, Employee No, Employee Name, Position, Superior Name, Date Joined, Mobile No, Status. Click again to close.
+- Sales APSD is now this month, from the 1st to the latest day with sales data (e.g. "December 2026 (1–27 Dec)").
+- The list is sorted by Store when the page opens.
+- Apps Script: `getHeadcount` in `docs/apps-script/Headcount.gs` now also returns the employees of each store — replace the Headcount file and deploy a new version.
+
+## Version 3.9.0 — Employee › Headcount
+
+- New page **Employee › Headcount** (sidebar, for Admin and users with the *Headcount* or *Employee Database* permission).
+- Per store: SV (SV1 + SV2), ASV, CM, PT, FW and Total from Employee Record; Store Name, Operating Hours and HC Required from the **Store Profile** sheet; Sales APSD of last full month from Daily Sales.
+- Total FTE = SV + ASV + CM + PT × 0.5 + FW × 1.5. Difference = Total FTE − HC Required.
+- Status: **Critical** when Total FTE is below 4.0, **Non Critical** from 4.0.
+- Cards: Headcount, Total Required, Critical and Non Critical stores with their shortfall, and totals by position.
+- Search, Critical / Non Critical filter and sortable columns. Footer: position totals, average FTE / Required / APSD.
+- Apps Script: new `docs/apps-script/Headcount.gs` (action `getHeadcount`) and its `case` in `Code.gs`.
+
 ## Version 3.8.3 — Employee Record tidy list
 
 - Mobile No removed from the Employee Record list. The table fits the page on a laptop (names wrap to two lines when the screen is narrow, other columns stay on one line); on a phone it scrolls sideways.
